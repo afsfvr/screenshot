@@ -1,5 +1,78 @@
 ﻿#include "BaseWindow.h"
 
+#include <utility>
+#include <QtAlgorithms>
+
+Snapshot::Snapshot(const Snapshot &other): rect{other.rect}, path{other.path} {
+    shapes.reserve(other.shapes.size());
+    for (Shape *shape : other.shapes) {
+        shapes.append(shape ? shape->clone() : nullptr);
+    }
+}
+
+Snapshot::Snapshot(Snapshot &&other) noexcept
+    : shapes{std::move(other.shapes)}, rect{other.rect}, path{std::move(other.path)} {
+    other.shapes.clear();
+}
+
+Snapshot &Snapshot::operator=(const Snapshot &other) {
+    if (this == &other) {
+        return *this;
+    }
+    qDeleteAll(shapes);
+    shapes.clear();
+    shapes.reserve(other.shapes.size());
+    for (Shape *shape : other.shapes) {
+        shapes.append(shape ? shape->clone() : nullptr);
+    }
+    rect = other.rect;
+    path = other.path;
+    return *this;
+}
+
+Snapshot &Snapshot::operator=(Snapshot &&other) noexcept {
+    if (this == &other) {
+        return *this;
+    }
+    qDeleteAll(shapes);
+    shapes = std::move(other.shapes);
+    other.shapes.clear();
+    rect = other.rect;
+    path = std::move(other.path);
+    return *this;
+}
+
+Snapshot::~Snapshot() {
+    qDeleteAll(shapes);
+}
+
+namespace {
+class SnapshotCommand : public QUndoCommand {
+public:
+    SnapshotCommand(BaseWindow *window, Snapshot before, Snapshot after, const QString &text)
+        : QUndoCommand{text}, m_window{window}, m_before{std::move(before)}, m_after{std::move(after)} {
+    }
+
+    void undo() override {
+        m_window->restoreSnapshot(m_before);
+    }
+
+    void redo() override {
+        if (m_firstRedo) {
+            m_firstRedo = false;
+            return;
+        }
+        m_window->restoreSnapshot(m_after);
+    }
+
+private:
+    BaseWindow *m_window;
+    Snapshot m_before;
+    Snapshot m_after;
+    bool m_firstRedo = true;
+};
+} // namespace
+
 BaseWindow::BaseWindow(QWidget *parent): QWidget{parent}, m_press{false}, m_shape{nullptr}, m_tool{new Tool{this}}, m_edit{nullptr}, m_ignore{false} {
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
     setAttribute(Qt::WA_TranslucentBackground);
@@ -9,6 +82,13 @@ BaseWindow::BaseWindow(QWidget *parent): QWidget{parent}, m_press{false}, m_shap
     connect(m_tool, &Tool::save, this, &BaseWindow::save);
     connect(m_tool, &Tool::cancel, this, &BaseWindow::end);
     connect(this, &BaseWindow::choosePath, m_tool, &Tool::choosePath, static_cast<Qt::ConnectionType>(Qt::AutoConnection | Qt::UniqueConnection));
+
+    m_undoStack = new QUndoStack{this};
+    m_undoStack->setUndoLimit(50);
+    connect(m_undoStack, &QUndoStack::canUndoChanged, m_tool, &Tool::setUndoAvailable);
+    connect(m_undoStack, &QUndoStack::canRedoChanged, m_tool, &Tool::setRedoAvailable);
+    m_tool->setUndoAvailable(m_undoStack->canUndo());
+    m_tool->setRedoAvailable(m_undoStack->canRedo());
 
     m_edit = new QLineEdit{this};
     m_edit->setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
@@ -26,6 +106,8 @@ BaseWindow::BaseWindow(QWidget *parent): QWidget{parent}, m_press{false}, m_shap
 BaseWindow::~BaseWindow() {
     clearDraw();
     m_path.clear();
+    delete m_undoStack;
+    m_undoStack = nullptr;
     delete m_tool;
 }
 
@@ -62,14 +144,31 @@ void BaseWindow::mouseDoubleClickEvent(QMouseEvent *event) {
 bool BaseWindow::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_edit && event->type() == QEvent::FocusOut) {
         m_ignore = (QApplication::focusObject() == this);
-        if (! m_vector.isEmpty()) {
-            Text *text = dynamic_cast<Text*>(m_vector.last());
-            if (text) {
-                const QString &s = m_edit->text();
-                if (s.isEmpty()) {
-                    delete m_vector.takeLast();
-                } else {
-                    text->setText(m_edit->text());
+        if (m_edit_text != nullptr) {
+            Text *text = m_edit_text;
+            m_edit_text = nullptr;
+            const QString &s = m_edit->text();
+            if (s.isEmpty()) {
+                if (m_shape == text) {
+                    m_shape = nullptr;
+                }
+                int index = m_vector.indexOf(text);
+                if (index >= 0) {
+                    m_vector.removeAt(index);
+                }
+                delete text;
+                cancelOperation();
+            } else if (m_shape == text) {
+                text->setText(s);
+                m_vector.push_back(text);
+                m_shape = nullptr;
+                m_operationDirty = true;
+                commitOperation();
+            } else {
+                text->setText(s);
+                if (m_hasPending) {
+                    m_operationDirty = true;
+                    commitOperation();
                 }
             }
         }
@@ -108,11 +207,15 @@ void BaseWindow::setShape(const QPoint &point) {
     }
     if (m_shape != nullptr) {
         qWarning() << "error" << m_shape;
+        if (m_shape == m_edit_text) {
+            m_edit_text = nullptr;
+        }
         safeDelete(m_shape);
     }
     m_shape = m_tool->getShape(point);
     Text *text = dynamic_cast<Text*>(m_shape);
     if (text) {
+        m_edit_text = text;
         m_edit->setFixedWidth(150);
         m_edit->setFont(text->font());
         m_edit->setWindowOpacity(m_shape->opacity());
@@ -170,17 +273,75 @@ QRect BaseWindow::getScreenRect(const QRect &rect) {
 }
 
 void BaseWindow::undo() {
-    if (! m_vector.empty() && ! m_press) {
-        m_stack.push(m_vector.takeLast());
-        update();
+    if (! m_press && m_undoStack != nullptr) {
+        m_undoStack->undo();
     }
 }
 
 void BaseWindow::redo() {
-    if (! m_stack.empty() && ! m_press) {
-        m_vector.push_back(m_stack.pop());
-        update();
+    if (! m_press && m_undoStack != nullptr) {
+        m_undoStack->redo();
     }
+}
+
+Snapshot BaseWindow::takeSnapshot() const {
+    Snapshot snapshot;
+    snapshot.shapes.reserve(m_vector.size());
+    for (Shape *shape : m_vector) {
+        snapshot.shapes.append(shape ? shape->clone() : nullptr);
+    }
+    snapshot.rect = m_rect;
+    snapshot.path = m_path;
+    return snapshot;
+}
+
+void BaseWindow::restoreSnapshot(const Snapshot &snapshot) {
+    cancelOperation();
+    m_edit_text = nullptr;
+    if (m_edit != nullptr) {
+        m_edit->clear();
+        m_edit->hide();
+    }
+    if (m_move_shape != nullptr) {
+        m_move_shape->moveEnd();
+        m_move_shape = nullptr;
+    }
+    safeDelete(m_shape);
+
+    qDeleteAll(m_vector);
+    m_vector.clear();
+    m_vector.reserve(snapshot.shapes.size());
+    for (Shape *shape : snapshot.shapes) {
+        m_vector.append(shape ? shape->clone() : nullptr);
+    }
+    m_rect = snapshot.rect;
+    m_path = snapshot.path;
+    update();
+}
+
+void BaseWindow::beginOperation() {
+    if (! m_hasPending) {
+        m_pending = takeSnapshot();
+        m_hasPending = true;
+        m_operationDirty = false;
+    }
+}
+
+void BaseWindow::commitOperation(const QString &text) {
+    if (! m_hasPending || m_undoStack == nullptr) {
+        return;
+    }
+    Snapshot after = takeSnapshot();
+    m_undoStack->push(new SnapshotCommand{this, std::move(m_pending), std::move(after), text});
+    m_pending = Snapshot{};
+    m_hasPending = false;
+    m_operationDirty = false;
+}
+
+void BaseWindow::cancelOperation() {
+    m_pending = Snapshot{};
+    m_hasPending = false;
+    m_operationDirty = false;
 }
 
 void BaseWindow::saveColor() {
@@ -252,20 +413,24 @@ void BaseWindow::clearDraw()
         m_move_shape->moveEnd();
         m_move_shape = nullptr;
     }
+    m_edit_text = nullptr;
+    if (m_edit != nullptr) {
+        m_edit->clear();
+        m_edit->hide();
+    }
     for (auto iter = m_vector.begin(); iter != m_vector.end(); ++iter) {
         delete (*iter);
     }
     m_vector.clear();
-    clearStack();
     safeDelete(m_shape);
 }
 
 void BaseWindow::clearStack()
 {
-    for (auto iter = m_stack.begin(); iter != m_stack.end(); ++iter) {
-        delete (*iter);
+    if (m_undoStack != nullptr) {
+        m_undoStack->clear();
     }
-    m_stack.clear();
+    cancelOperation();
 }
 
 void BaseWindow::drawTips(QPainter &painter) {

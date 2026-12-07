@@ -455,6 +455,7 @@ void TopWidget::mousePressEvent(QMouseEvent *event) {
         point.ry() += m_offsetY;
         if (m_tool->isDraw()) {
             setCursorShape(Qt::BitmapCursor);
+            beginOperation();
 #ifdef OCR
             if (m_ocr_timer == -1) {
                 setShape(point);
@@ -483,6 +484,9 @@ void TopWidget::mousePressEvent(QMouseEvent *event) {
                     }
                 }
             }
+            if (m_move_shape != nullptr) {
+                beginOperation();
+            }
         }
     } else if (event->buttons() == Qt::RightButton) {
         if (m_right_menu) {
@@ -509,12 +513,15 @@ void TopWidget::mouseReleaseEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
         if (m_cursor == Qt::BitmapCursor) {
             if (m_shape == nullptr) {
+            } else if (dynamic_cast<Text*>(m_shape) != nullptr) {
             } else if (! m_shape->isNull()){
                 m_vector.push_back(m_shape);
                 m_shape = nullptr;
-                clearStack();
+                m_operationDirty = true;
+                commitOperation();
             } else {
                 safeDelete(m_shape);
+                cancelOperation();
             }
             update();
         }
@@ -525,6 +532,13 @@ void TopWidget::mouseReleaseEvent(QMouseEvent *event) {
         if (m_move_shape) {
             m_move_shape->moveEnd();
             m_move_shape = nullptr;
+        }
+        if (m_hasPending && m_edit_text == nullptr) {
+            if (m_operationDirty) {
+                commitOperation();
+            } else {
+                cancelOperation();
+            }
         }
         showTool();
     }
@@ -651,6 +665,7 @@ void TopWidget::mouseMoveEvent(QMouseEvent *event) {
         if (m_move_shape) {
             QPoint point = event->pos() / m_scale_ratio;
             m_move_shape->movePoint({point.x(), point.y() + m_offsetY});
+            m_operationDirty = true;
             update();
         } else {
 #if defined (Q_OS_LINUX)

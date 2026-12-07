@@ -46,6 +46,8 @@ public slots:
     void setDraw(ShapeEnum shape);
     void topChange();
     void clickTransparency();
+    void setUndoAvailable(bool available);
+    void setRedoAvailable(bool available);
 
 signals:
     void undo();

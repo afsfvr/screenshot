@@ -118,6 +118,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event) {
     }
     if (m_state == State::Null) {
         clearDraw();
+        clearStack();
         m_rect = QRect{};
         m_path.clear();
         if (event->button() == Qt::LeftButton) {
@@ -129,12 +130,15 @@ void MainWindow::mousePressEvent(QMouseEvent *event) {
         m_tool->hide();
     } else if (m_state & State::Edit) {
         if (m_resize != ResizeImage::NoResize) {
+            beginOperation();
+            m_operationDirty = ! m_vector.isEmpty();
             clearDraw();
             m_tool->hide();
             update();
         } else if (contains(m_mouse_pos)) {
             if (event->button() == Qt::LeftButton) {
                 if (m_tool->isDraw()) {
+                    beginOperation();
                     setShape(m_mouse_pos);
                 } else {
                     m_tool->hide();
@@ -149,15 +153,20 @@ void MainWindow::mousePressEvent(QMouseEvent *event) {
                             break;
                         }
                     }
+                    if (m_move_shape != nullptr || m_cursor == Qt::SizeAllCursor) {
+                        beginOperation();
+                    }
                 }
             }
         } else {
             if (event->button() == Qt::LeftButton) {
                 clearDraw();
+                clearStack();
                 m_rect = QRect();
                 m_state = State::RectScreen;
             } else if (! m_gif && event->button() == Qt::RightButton) {
                 clearDraw();
+                clearStack();
                 m_state = State::FreeScreen;
                 m_path.clear();
                 m_path.moveTo(m_mouse_pos);
@@ -203,12 +212,15 @@ void MainWindow::mouseReleaseEvent(QMouseEvent *event) {
                     setCursorShape();
                 }
                 if (m_shape == nullptr) {
+                } else if (dynamic_cast<Text*>(m_shape) != nullptr) {
                 } else if (! m_shape->isNull()){
                     m_vector.push_back(m_shape);
                     m_shape = nullptr;
-                    clearStack();
+                    m_operationDirty = true;
+                    commitOperation();
                 } else {
                     safeDelete(m_shape);
+                    cancelOperation();
                 }
             }
             m_resize = ResizeImage::NoResize;
@@ -218,6 +230,13 @@ void MainWindow::mouseReleaseEvent(QMouseEvent *event) {
         if (m_move_shape) {
             m_move_shape->moveEnd();
             m_move_shape = nullptr;
+        }
+        if (m_hasPending && m_edit_text == nullptr) {
+            if (m_operationDirty) {
+                commitOperation();
+            } else {
+                cancelOperation();
+            }
         }
     } else if (event->button() == Qt::RightButton) {
         if (m_state == State::FreeScreen && m_path.elementCount() > 1) {
@@ -234,6 +253,7 @@ void MainWindow::mouseReleaseEvent(QMouseEvent *event) {
             if (m_state != State::Null && isValid()) {
                 setCursorShape(Qt::CrossCursor);
                 clearDraw();
+                clearStack();
                 m_state = State::Null;
                 m_tool->hide();
                 update();
@@ -294,6 +314,7 @@ void MainWindow::mouseMoveEvent(QMouseEvent *event) {
                     m_rect.setRight(point.x());
                 }
             }
+            m_operationDirty = true;
             update();
         } else if (m_move_shape != nullptr || m_cursor == Qt::SizeAllCursor) {
             if (m_move_shape) {
@@ -316,10 +337,8 @@ void MainWindow::mouseMoveEvent(QMouseEvent *event) {
                 for (auto iter = m_vector.begin(); iter != m_vector.end(); ++iter) {
                     (*iter)->translate(point);
                 }
-                for (auto iter = m_stack.begin(); iter != m_stack.end(); ++iter) {
-                    (*iter)->translate(point);
-                }
             }
+            m_operationDirty = true;
             update();
         } else if (m_cursor == Qt::BitmapCursor) {
             QRect &&rect = getGeometry();
@@ -430,13 +449,19 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         case Qt::Key_Left:
             if (m_state & State::Free) {
                 if (m_path.boundingRect().left() > 0) {
+                    beginOperation();
                     m_path.translate(-1, 0);
+                    m_operationDirty = true;
+                    commitOperation();
                     update();
                     showTool();
                 }
             } else if (m_state & State::Rect) {
                 if (m_rect.left() > 0) {
+                    beginOperation();
                     m_rect.translate(-1, 0);
+                    m_operationDirty = true;
+                    commitOperation();
                     update();
                     showTool();
                 }
@@ -445,13 +470,19 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         case Qt::Key_Right:
             if (m_state & State::Free) {
                 if (m_path.boundingRect().right() * m_ratio < m_image.width()) {
+                    beginOperation();
                     m_path.translate(1, 0);
+                    m_operationDirty = true;
+                    commitOperation();
                     update();
                     showTool();
                 }
             } else if (m_state & State::Rect) {
                 if (m_rect.right() * m_ratio < m_image.width()) {
+                    beginOperation();
                     m_rect.translate(1, 0);
+                    m_operationDirty = true;
+                    commitOperation();
                     update();
                     showTool();
                 }
@@ -460,13 +491,19 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         case Qt::Key_Up:
             if (m_state & State::Free) {
                 if (m_path.boundingRect().top() > 0) {
+                    beginOperation();
                     m_path.translate(0, -1);
+                    m_operationDirty = true;
+                    commitOperation();
                     update();
                     showTool();
                 }
             } else if (m_state & State::Rect) {
                 if (m_rect.top() > 0) {
+                    beginOperation();
                     m_rect.translate(0, -1);
+                    m_operationDirty = true;
+                    commitOperation();
                     update();
                     showTool();
                 }
@@ -475,13 +512,19 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
         case Qt::Key_Down:
             if (m_state & State::Free) {
                 if (m_path.boundingRect().bottom() * m_ratio < m_image.height()) {
+                    beginOperation();
                     m_path.translate(0, 1);
+                    m_operationDirty = true;
+                    commitOperation();
                     update();
                     showTool();
                 }
             } else if (m_state & State::Rect) {
                 if (m_rect.bottom() * m_ratio < m_image.height()) {
+                    beginOperation();
                     m_rect.translate(0, 1);
+                    m_operationDirty = true;
+                    commitOperation();
                     update();
                     showTool();
                 }
@@ -768,6 +811,7 @@ void MainWindow::start() {
     m_resize = ResizeImage::NoResize;
     m_path.clear();
     m_press = false;
+    clearStack();
     activateWindow();
     update();
     emit started();
@@ -1160,6 +1204,7 @@ void MainWindow::end() {
     m_image = m_gray_image = QImage();
     m_gif = false;
     clearDraw();
+    clearStack();
     safeDelete(m_shape);
     resize(1, 1);
     update();

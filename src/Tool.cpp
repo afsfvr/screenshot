@@ -199,6 +199,14 @@ void Tool::keyPressEvent(QKeyEvent *event) {
     }
 }
 
+void Tool::setUndoAvailable(bool available) {
+    ui->btn_undo->setEnabled(available);
+}
+
+void Tool::setRedoAvailable(bool available) {
+    ui->btn_redo->setEnabled(available);
+}
+
 void Tool::setEditShow(bool show) {
 #ifdef OCR
     m_ocr->setVisible(show);

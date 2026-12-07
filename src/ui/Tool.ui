@@ -302,9 +302,9 @@
          <height>24</height>
         </size>
        </property>
-       <property name="toolTip">
-        <string>恢复(Ctrl+Z)</string>
-       </property>
+        <property name="toolTip">
+         <string>恢复(Ctrl+Y)</string>
+        </property>
        <property name="icon">
         <iconset resource="../res.qrc">
          <normaloff>:/images/redo.png</normaloff>:/images/redo.png</iconset>
