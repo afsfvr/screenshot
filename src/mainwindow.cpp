@@ -295,7 +295,7 @@ void MainWindow::mouseMoveEvent(QMouseEvent *event) {
                 }
             }
             update();
-        } else if (m_cursor == Qt::SizeAllCursor) {
+        } else if (m_move_shape != nullptr || m_cursor == Qt::SizeAllCursor) {
             if (m_move_shape) {
                 m_move_shape->movePoint(m_mouse_pos);
             } else {
