@@ -77,6 +77,12 @@ void MainWindow::connectTopWidget(TopWidget *t) {
 #endif // Q_OS_LINUX
 }
 
+void MainWindow::showTrayMessage(const QString &title, const QString &text, int msec) {
+    if (m_tray) {
+        m_tray->showMessage(title, text, QSystemTrayIcon::Information, msec);
+    }
+}
+
 #ifdef Q_OS_LINUX
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 bool MainWindow::nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) {
@@ -937,6 +943,28 @@ void MainWindow::onQrCode() {
 void MainWindow::longScreenshot() {
     if (m_state & State::Rect) {
         if (m_rect.width() <= 0 || m_rect.height() <= 0) return;
+
+        QScreen *target = QGuiApplication::screenAt(m_rect.center());
+        bool supported = target != nullptr;
+        if (supported) {
+            supported = target->geometry().contains(m_rect)
+                        && qFuzzyCompare(target->devicePixelRatio(), m_ratio);
+            if (supported && !qFuzzyCompare(m_ratio, 1.0)) {
+                supported = target->geometry().topLeft() == QPoint(0, 0)
+                            && QApplication::screens().size() == 1;
+            }
+            for (QScreen *screen : QApplication::screens()) {
+                if (!qFuzzyCompare(screen->devicePixelRatio(), m_ratio)) {
+                    supported = false;
+                    break;
+                }
+            }
+        }
+        if (!supported) {
+            showTrayMessage("长截图", "暂不支持跨屏、混合缩放或多屏高缩放比例的选区，请选择单个屏幕内的区域", 4000);
+            return;
+        }
+
         QImage image = m_image.copy(m_rect.left() * m_ratio, m_rect.top() * m_ratio, m_rect.width() * m_ratio, m_rect.height() * m_ratio);
         auto *l = new LongWidget(image, m_rect, size(), m_menu, m_ratio);
         connect(this, &MainWindow::mouseWheeled, l, &LongWidget::mouseWheel);

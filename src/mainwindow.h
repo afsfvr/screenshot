@@ -31,6 +31,7 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
     void connectTopWidget(TopWidget *t);
+    void showTrayMessage(const QString &title, const QString &text, int msec = 3000);
     enum State {
         Null = 0,
         Screen = 1,

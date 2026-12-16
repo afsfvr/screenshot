@@ -5,9 +5,11 @@
 #include <QPushButton>
 #include <QImage>
 #include <QMenu>
-#include <thread>
-#include <QReadWriteLock>
 #include <QLabel>
+#include <QTimer>
+#include <QReadWriteLock>
+#include <atomic>
+#include <thread>
 
 #include "BlockQueue.h"
 
@@ -19,9 +21,7 @@ public:
         bool down;
     };
     explicit LongWidget(const QImage &image, const QRect &rect, const QSize &size, QMenu *menu, qreal ratio);
-    ~LongWidget();
-
-    void showTool();
+    ~LongWidget() override;
 
 public slots:
     void mouseWheel(bool down);
@@ -33,27 +33,47 @@ private slots:
     void edit();
     void save();
     void updateLabel();
+    void captureFrame();
+    void settleScroll();
+    void showStatus(const QString &text);
 
 private:
     void init();
-    void join();
     void stop();
     QImage screenshot();
-    QRect getScreenRect(const QRect &rect);
+    void hideCaptureOverlays();
+    void restoreCaptureOverlays();
+    void finalizeCapture();
+    void waitForWorker();
 
     QImage m_image;
-    QWidget *m_widget;
-    QLabel *m_label;
+    QWidget *m_widget = nullptr;
+    QLabel *m_label = nullptr;
     QRect m_screen;
     QSize m_size;
-
-    QMenu *m_tray_menu;
-    QAction *m_action;
+    QMenu *m_tray_menu = nullptr;
+    QAction *m_action = nullptr;
 
     QReadWriteLock m_lock;
     BlockQueue<Data> m_queue;
-    std::thread *m_thread;
-    qreal m_ratio;
+    std::thread *m_thread = nullptr;
+    std::atomic<bool> m_workerDone{false};
+    qreal m_ratio = 1.0;
+
+    QTimer *m_captureTimer = nullptr;
+    QTimer *m_settleTimer = nullptr;
+    QTimer *m_statusTimer = nullptr;
+    QString m_status;
+    QImage m_lastThumb;
+    bool m_pendingWheel = false;
+    bool m_settlePending = false;
+    bool m_preferDown = true;
+    bool m_overlaysHidden = false;
+    bool m_widgetWasVisible = false;
+    bool m_labelWasVisible = false;
+    bool m_finishing = false;
+    bool m_stopped = false;
+    qint64 m_lastStatus = 0;
 };
 
 #endif // LONGWIDGET_H

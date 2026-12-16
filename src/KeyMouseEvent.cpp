@@ -85,7 +85,7 @@ void KeyMouseEvent::run() {
 void KeyMouseEvent::eventLoop() {
     while (running) {
         XRecordProcessReplies(display);
-        QThread::msleep(100);
+        QThread::msleep(10);
     }
 }
 

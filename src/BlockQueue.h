@@ -37,6 +37,11 @@ public:
         m_cond.wakeAll();
     }
 
+    void clear() {
+        QMutexLocker locker{&m_mutex};
+        m_queue.clear();
+    }
+
     bool isClosed() const {
         QMutexLocker locker{&m_mutex};
         return m_closed;
