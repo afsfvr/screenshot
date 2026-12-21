@@ -49,6 +49,11 @@ MainWindow::MainWindow(QWidget *parent): BaseWindow(parent),
     connect(m_setting, &SettingWidget::captureChanged, this, &MainWindow::updateCapture);
     connect(m_setting, &SettingWidget::recordChanged, this, &MainWindow::updateRecord);
     QTimer::singleShot(200, this, [this]() { m_setting->readConfig(); });
+    QTimer::singleShot(1000, this, [this]() {
+        if (m_setting->capture().modifiers == Qt::NoModifier) {
+            showTrayMessage("截图工具已启动", "程序已驻留托盘，右键托盘图标可打开设置并配置截图热键", 5000);
+        }
+    });
 }
 
 MainWindow::~MainWindow() {
@@ -77,8 +82,9 @@ void MainWindow::connectTopWidget(TopWidget *t) {
 #endif // Q_OS_LINUX
 }
 
-void MainWindow::showTrayMessage(const QString &title, const QString &text, int msec) {
+void MainWindow::showTrayMessage(const QString &title, const QString &text, int msec, const QString &openDir) {
     if (m_tray) {
+        m_messageOpenDir = openDir;
         m_tray->showMessage(title, text, QSystemTrayIcon::Information, msec);
     }
 }
@@ -542,7 +548,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
 
 void MainWindow::paintEvent(QPaintEvent *event) {
     BaseWindow::paintEvent(event);
-    if (m_image.isNull() || m_gray_image.isNull()) {
+    if (m_image.isNull()) {
         m_tool->hide();
         this->hide();
         return;
@@ -550,7 +556,8 @@ void MainWindow::paintEvent(QPaintEvent *event) {
     QRect rect;
     QPainter painter(this);
     painter.setPen(QPen(Qt::red, 2));
-    painter.drawImage(geometry(), m_gray_image);
+    painter.drawImage(QWidget::rect(), m_image);
+    painter.fillRect(QWidget::rect(), QColor(0, 0, 0, 153));
     if (m_state & State::Free) {
         rect = m_path.boundingRect().toRect();
         painter.drawPath(m_path);
@@ -655,6 +662,7 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *r
 #endif // Q_OS_WINDOWS
 
 void MainWindow::saveImage() {
+    m_messageOpenDir.clear();
     const QString path = m_setting->autoSavePath();
     if (path.length() == 0) {
         qWarning() << "path为空，取消截图";
@@ -778,6 +786,7 @@ void MainWindow::saveImage() {
             ret = image.save(imagePath, format);
         }
         if (ret) {
+            m_messageOpenDir = QFileInfo(imagePath).absolutePath();
             m_tray->showMessage("截图成功", QString("图片已保存到%1").arg(imagePath), QIcon(QPixmap::fromImage(image)), 3000);
         } else {
             m_tray->showMessage("截图失败", QString("保存图片到%1失败").arg(imagePath), QSystemTrayIcon::Critical, 3000);
@@ -797,16 +806,6 @@ void MainWindow::start() {
     }
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);
     m_image = fullScreenshot();
-    m_gray_image = QImage(m_image.size(), QImage::Format_ARGB32);
-    for (int x = 0; x < m_image.width(); ++x) {
-        for (int y = 0; y < m_image.height(); ++y) {
-            QRgb rgb = m_image.pixel(x, y);
-            int r = 0.4 * qRed(rgb);
-            int g = 0.4 * qGreen(rgb);
-            int b = 0.4 * qBlue(rgb);
-            m_gray_image.setPixel(x, y, qRgb(r, g, b));
-        }
-    }
     updateWindows();
     setWindowState((windowState() & ~(Qt::WindowMinimized | Qt::WindowMaximized)) | Qt::WindowFullScreen);
     setFixedSize(m_image.size() / m_ratio);
@@ -1216,10 +1215,19 @@ void MainWindow::save(const QString &path) {
             QClipboard *clipboard = QApplication::clipboard();
             if (clipboard) {
                 clipboard->setImage(image);
+                showTrayMessage("复制成功", "图片已复制到剪贴板", 3000);
+            } else {
+                showTrayMessage("复制失败", "无法访问剪贴板", 3000);
             }
             qInfo() << QString("保存图片到剪贴板%1").arg(clipboard ? "成功" : "失败");
         } else {
-            qInfo() << QString("保存图片到%1%2").arg(path, image.save(path) ? "成功" : "失败");
+            const bool saved = image.save(path);
+            if (saved) {
+                showTrayMessage("保存成功", QString("图片已保存到%1").arg(path), 3000, QFileInfo(path).absolutePath());
+            } else {
+                showTrayMessage("保存失败", QString("无法保存到%1").arg(path), 3000);
+            }
+            qInfo() << QString("保存图片到%1%2").arg(path, saved ? "成功" : "失败");
         }
     }
     end();
@@ -1229,7 +1237,7 @@ void MainWindow::end() {
     m_state = State::Null;
     m_resize = ResizeImage::NoResize;
     m_path.clear();
-    m_image = m_gray_image = QImage();
+    m_image = QImage();
     m_gif = false;
     clearDraw();
     clearStack();
@@ -1279,24 +1287,33 @@ TopWidget *MainWindow::top() {
 void MainWindow::initTray() {
     m_menu = new QMenu(this);
     m_menu->addAction(QIcon(":/images/setting.png"), "设置", this, &MainWindow::updateHotkey);
-    m_action1 = m_menu->addAction(QIcon(":/images/save.png"), "自动保存(未设置)", this, &MainWindow::openSaveDir);
-    m_action1->setToolTip("点击进入目录");
+    m_action1 = m_menu->addAction(QIcon(":/images/save.png"), "自动保存(未设置)", this, &MainWindow::saveImage);
+    m_action1->setToolTip("点击立即截图并保存");
     m_action2 = m_menu->addAction(QIcon(":/images/screenshot.ico"), "截图(未设置)", this, &MainWindow::start);
     m_action2->setToolTip("点击截图");
     m_action3 = m_menu->addAction(QIcon(":/images/gif.png"), "录制GIF(未设置)", this, &MainWindow::gifStart);
     m_action3->setToolTip("点击录制GIF");
-    m_menu->addAction(QIcon(":/images/exit.png"), "退出", this, &MainWindow::quit);
+    m_menu->addAction("打开保存目录", this, &MainWindow::openSaveDir);
     m_menu->addSeparator();
+    m_menu->addAction(QIcon(":/images/exit.png"), "退出", this, &MainWindow::quit);
     m_tray = new QSystemTrayIcon(this);
     m_tray->setContextMenu(m_menu);
     m_tray->setIcon(QIcon(":/images/screenshot.ico"));
     m_tray->setToolTip("截图工具");
     m_tray->show();
-    connect(m_tray, &QSystemTrayIcon::messageClicked, this, &MainWindow::openSaveDir);
+    connect(m_tray, &QSystemTrayIcon::messageClicked, this, [this]() {
+        if (! m_messageOpenDir.isEmpty()) {
+            openDirectory(m_messageOpenDir);
+        }
+    });
 }
 
 void MainWindow::openSaveDir() {
-    QString path = m_setting->autoSavePath();
+    openDirectory(m_setting->autoSavePath());
+}
+
+void MainWindow::openDirectory(const QString &pathIn) {
+    QString path = pathIn;
     if (path.isEmpty()) {
         QMessageBox::warning(this, "打开目录失败", "未设置自动保存路径");
         return;

@@ -10,6 +10,7 @@
 #include <QMenu>
 #include <QAction>
 #include <QQueue>
+#include <atomic>
 #include <thread>
 
 #include "gif.h"
@@ -66,6 +67,7 @@ private:
 
 
     std::thread *m_thread;
+    std::atomic<bool> m_discard{false};
     BlockQueue<GifFrameData> m_queue;
 };
 

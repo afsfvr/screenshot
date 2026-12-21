@@ -48,6 +48,7 @@ protected:
 
     QRect getRect(const QPoint &p1, const QPoint &p2);
     void setShape(const QPoint &point);
+    void cancelTextEdit();
     virtual bool isValid() const = 0;
     virtual QRect getGeometry() const = 0;
     QPoint getScreenPoint(const QPoint &point);

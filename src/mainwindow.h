@@ -31,7 +31,7 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
     void connectTopWidget(TopWidget *t);
-    void showTrayMessage(const QString &title, const QString &text, int msec = 3000);
+    void showTrayMessage(const QString &title, const QString &text, int msec = 3000, const QString &openDir = QString());
     enum State {
         Null = 0,
         Screen = 1,
@@ -122,6 +122,7 @@ private slots:
 private:
     void initTray();
     void openSaveDir();
+    void openDirectory(const QString &path);
     bool contains(const QPoint &point);
     void updateWindows();
     QImage fullScreenshot();
@@ -147,9 +148,9 @@ private:
     int m_index;
     QSystemTrayIcon *m_tray = nullptr;
     QMenu *m_menu = nullptr;
+    QString m_messageOpenDir;
     States m_state;
     ResizeImages m_resize;
-    QImage m_gray_image;
     bool m_gif;
 
     QAction *m_action1 = nullptr;

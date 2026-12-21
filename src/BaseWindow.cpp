@@ -113,6 +113,10 @@ BaseWindow::~BaseWindow() {
 
 void BaseWindow::keyPressEvent(QKeyEvent *event) {
     if (event->key() == Qt::Key_Escape) {
+        if (m_edit_text != nullptr) {
+            cancelTextEdit();
+            return;
+        }
         if (! m_press) {
             end();
         }
@@ -142,9 +146,16 @@ void BaseWindow::mouseDoubleClickEvent(QMouseEvent *event) {
 }
 
 bool BaseWindow::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == m_edit && event->type() == QEvent::KeyPress) {
+        QKeyEvent *keyEvent = static_cast<QKeyEvent *>(event);
+        if (keyEvent->key() == Qt::Key_Escape) {
+            cancelTextEdit();
+            return true;
+        }
+    }
     if (watched == m_edit && event->type() == QEvent::FocusOut) {
-        m_ignore = (QApplication::focusObject() == this);
         if (m_edit_text != nullptr) {
+            m_ignore = (QApplication::focusObject() == this);
             Text *text = m_edit_text;
             m_edit_text = nullptr;
             const QString &s = m_edit->text();
@@ -198,6 +209,28 @@ QRect BaseWindow::getRect(const QPoint &p1, const QPoint &p2) {
         height = -height + 2;
     }
     return QRect(x, y, width, height);
+}
+
+void BaseWindow::cancelTextEdit() {
+    if (m_edit_text == nullptr) {
+        return;
+    }
+    Text *text = m_edit_text;
+    m_edit_text = nullptr;
+    if (m_shape == text) {
+        m_shape = nullptr;
+    } else {
+        int index = m_vector.indexOf(text);
+        if (index >= 0) {
+            m_vector.removeAt(index);
+        }
+    }
+    delete text;
+    cancelOperation();
+    m_edit->clear();
+    m_edit->hide();
+    m_ignore = false;
+    update();
 }
 
 void BaseWindow::setShape(const QPoint &point) {

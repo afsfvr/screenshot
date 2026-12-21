@@ -759,19 +759,8 @@ QRect TopWidget::getGeometry() const {
 }
 
 void TopWidget::save(const QString &path) {
-#ifdef OCR
-    if (! m_ocr.isEmpty()) {
-        m_ocr.clear();
-    }
-#endif // OCR
-
-#ifdef QRCODE
-    if (! m_qrcodes.isEmpty()) {
-        m_qrcodes.clear();
-    }
-#endif // QRCODE
-
-    QPainter painter(&m_image);
+    QImage image = m_image.copy();
+    QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing, true);
     if (! m_path.isEmpty()) {
         if (m_ratio != 1.0) {
@@ -795,11 +784,23 @@ void TopWidget::save(const QString &path) {
     if (path.isEmpty()) {
         QClipboard *clipboard = QApplication::clipboard();
         if (clipboard) {
-            clipboard->setImage(m_image);
+            clipboard->setImage(image);
         }
-    } else {
-        m_image.save(path);
+    } else if (! image.save(path)) {
+        addTip(QString("保存失败: %1").arg(path), 3000);
+        return;
     }
+#ifdef OCR
+    if (! m_ocr.isEmpty()) {
+        m_ocr.clear();
+    }
+#endif // OCR
+
+#ifdef QRCODE
+    if (! m_qrcodes.isEmpty()) {
+        m_qrcodes.clear();
+    }
+#endif // QRCODE
     this->close();
 }
 

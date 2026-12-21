@@ -15,9 +15,16 @@
 #include <QMessageBox>
 #include <malloc.h>
 
-static void writeGIF(BlockQueue<GifFrameData> *queue) {
+static void writeGIF(BlockQueue<GifFrameData> *queue, const std::atomic<bool> *discard) {
     GifFrameData data;
     while (queue->dequeue(&data)) {
+        if (discard->load(std::memory_order_relaxed)) {
+            if (data.image[0] == 'f') {
+                QFile::remove(reinterpret_cast<const char*>(data.image + 1));
+            }
+            delete[] data.image;
+            continue;
+        }
         if (data.image[0] == 'b') {
             GifWriteFrame(data.writer, data.image + 1, data.width, data.height, data.delay);
         } else if (data.image[0] == 'f') {
@@ -177,8 +184,24 @@ void GifWidget::buttonClicked() {
             killTimer(m_updateTimerId);
             m_updateTimerId = -1;
         }
-        m_path = QFileDialog::getSaveFileName(this, "选择路径", Tool::savePath, "*.gif");
-        if (m_path.isEmpty()) {
+        bool discard = false;
+        while (true) {
+            m_path = QFileDialog::getSaveFileName(this, "选择路径", Tool::savePath, "*.gif");
+            if (! m_path.isEmpty()) {
+                QFileInfo fileinfo{m_path};
+                Tool::savePath = fileinfo.absolutePath();
+                if (! fileinfo.fileName().endsWith(".gif", Qt::CaseInsensitive)) {
+                    m_path += ".gif";
+                }
+                break;
+            }
+            if (QMessageBox::question(this, "放弃录制", "未选择保存路径，是否放弃本次录制？") == QMessageBox::Yes) {
+                discard = true;
+                break;
+            }
+        }
+        if (discard) {
+            m_discard.store(true, std::memory_order_release);
             m_queue.close();
             GifFrameData gif;
             while (m_queue.dequeue(&gif)) {
@@ -186,12 +209,6 @@ void GifWidget::buttonClicked() {
                     QFile::remove(reinterpret_cast<const char*>(gif.image + 1));
                 }
                 delete[] gif.image;
-            }
-        } else {
-            QFileInfo fileinfo{m_path};
-            Tool::savePath = fileinfo.absolutePath();
-            if (! fileinfo.fileName().endsWith(".gif", Qt::CaseInsensitive)) {
-                m_path += ".gif";
             }
         }
         close();
@@ -257,12 +274,13 @@ void GifWidget::init() {
     m_spin = new QSpinBox{m_widget};
     m_spin->setMinimum(1);
     m_spin->setMaximum(30);
-    m_spin->setValue(2);
+    m_spin->setValue(10);
     m_layout->addWidget(m_spin);
 
     m_box = new QComboBox{m_widget};
     m_box->addItem("秒/帧");
     m_box->addItem("帧/秒");
+    m_box->setCurrentIndex(1);
     m_layout->addWidget(m_box);
 
     m_label = new QLabel{m_widget};
@@ -292,7 +310,7 @@ void GifWidget::init() {
     m_widget->move(point);
     m_widget->show();
 
-    m_thread = new std::thread{writeGIF, &m_queue};
+    m_thread = new std::thread{writeGIF, &m_queue, &m_discard};
 }
 
 QImage GifWidget::screenshot() {

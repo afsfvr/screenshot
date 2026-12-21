@@ -47,6 +47,7 @@ private:
     void waitForWorker();
 
     QImage m_image;
+    QImage m_preview;
     QWidget *m_widget = nullptr;
     QLabel *m_label = nullptr;
     QRect m_screen;

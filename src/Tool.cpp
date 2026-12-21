@@ -112,7 +112,7 @@ Tool::Tool(QWidget *parent): QWidget(parent), ui(new Ui::Tool), m_shape(nullptr)
 #ifdef OCR
     m_ocr = new QPushButton(this);
     m_ocr->setFixedSize(24, 24);
-    m_ocr->setToolTip("ocr");
+    m_ocr->setToolTip("识别文字");
     m_ocr->setIcon(QIcon(":/images/ocr.png"));
     ui->btns_layout->insertWidget(6, m_ocr);
     connect(m_ocr, SIGNAL(clicked()), this, SIGNAL(ocr()));

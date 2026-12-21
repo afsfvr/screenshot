@@ -37,6 +37,16 @@ QImage makeThumb(const QImage &image)
         .convertToFormat(QImage::Format_RGB32);
 }
 
+QImage makePreview(const QImage &image)
+{
+    if (image.isNull())
+        return {};
+    const QSize maxSize{1280, 2048};
+    if (image.width() <= maxSize.width() && image.height() <= maxSize.height())
+        return image;
+    return image.scaled(maxSize, Qt::KeepAspectRatio, Qt::FastTransformation);
+}
+
 QImage matToImage(const cv::Mat &mat)
 {
     if (mat.empty() || mat.type() != CV_8UC3)
@@ -62,8 +72,8 @@ QString failureText(LongStitcher::Reason reason, const std::string &detail)
     }
 }
 
-void mergePicture(LongWidget *widget, const QImage &initial, QImage *bigImage, QReadWriteLock *lock,
-                  BlockQueue<LongWidget::Data> *queue, std::atomic<bool> *done)
+void mergePicture(LongWidget *widget, const QImage &initial, QImage *bigImage, QImage *previewImage,
+                  QReadWriteLock *lock, BlockQueue<LongWidget::Data> *queue, std::atomic<bool> *done)
 {
     try {
         cv::Mat initialMat;
@@ -83,8 +93,10 @@ void mergePicture(LongWidget *widget, const QImage &initial, QImage *bigImage, Q
                 return;
             QImage image = matToImage(stitcher.image());
             if (!image.isNull()) {
+                QImage preview = makePreview(image);
                 lock->lockForWrite();
                 bigImage->swap(image);
+                previewImage->swap(preview);
                 lock->unlock();
                 QMetaObject::invokeMethod(widget, "updateLabel", Qt::QueuedConnection);
             }
@@ -166,10 +178,11 @@ LongWidget::LongWidget(const QImage &image, const QRect &rect, const QSize &size
     });
 
     m_lastThumb = makeThumb(m_image);
+    m_preview = makePreview(m_image);
 
     const QImage initial = m_image;
     m_thread = new std::thread{[this, initial]() {
-        mergePicture(this, initial, &m_image, &m_lock, &m_queue, &m_workerDone);
+        mergePicture(this, initial, &m_image, &m_preview, &m_lock, &m_queue, &m_workerDone);
     }};
 
     init();
@@ -336,12 +349,12 @@ void LongWidget::updateLabel()
 
     QImage image;
     m_lock.lockForRead();
-    image = m_image;
+    image = m_preview;
     m_lock.unlock();
 
     if (image.isNull())
         return;
-    image = image.scaled(target, Qt::KeepAspectRatio, Qt::FastTransformation);
+    image = image.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     if (image.isNull())
         return;
 

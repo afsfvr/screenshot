@@ -1,4 +1,5 @@
 ﻿#include <QApplication>
+#include <QMessageBox>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
 #include <QLockFile>
@@ -102,27 +103,6 @@ int main(int argc, char *argv[])
         }
     }
 #endif
-    const QString &tmpFile = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-    QLockFile file(tmpFile + "/61fd13c5-539c-4db3-8acd-139f0e9a6beb");
-    if (! file.tryLock()) {
-        switch (file.error()) {
-        case QLockFile::LockFailedError:
-            qWarning() << "无法获取锁，因为另一个进程持有它";
-            break;
-        case QLockFile::PermissionError:
-            qWarning() << "由于在父目录中没有权限，无法创建文件";
-            break;
-        case QLockFile::UnknownError:
-            qWarning() << "另一个错误发生了，例如，一个完整的分区阻止写出文件";
-            break;
-        default:
-            qWarning() << "未知错误";
-            break;
-        }
-
-        return 2;
-    }
-
 #ifdef Q_OS_LINUX
     if (QProcessEnvironment::systemEnvironment().value("DISPLAY").isEmpty()) {
         qCritical() << "无图形环境";
@@ -136,11 +116,35 @@ int main(int argc, char *argv[])
     QApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QApplication a(argc, argv);
 #ifdef Q_OS_LINUX
-    if (QApplication::platformName() != "xcb" || qgetenv("XDG_SESSION_TYPE") != "x11") {
+    const QByteArray sessionType = qgetenv("XDG_SESSION_TYPE");
+    if (QApplication::platformName() != "xcb" || (! sessionType.isEmpty() && sessionType != "x11")) {
         qCritical() << "不是Xorg";
         return 1;
     }
+#endif
 
+    const QString &tmpFile = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+    QLockFile file(tmpFile + "/61fd13c5-539c-4db3-8acd-139f0e9a6beb");
+    if (! file.tryLock()) {
+        switch (file.error()) {
+        case QLockFile::LockFailedError:
+            qWarning() << "无法获取锁，因为另一个进程持有它";
+            QMessageBox::information(nullptr, "截图工具", "程序已在运行，请查看系统托盘。");
+            return 0;
+        case QLockFile::PermissionError:
+            qWarning() << "由于在父目录中没有权限，无法创建文件";
+            break;
+        case QLockFile::UnknownError:
+            qWarning() << "另一个错误发生了，例如，一个完整的分区阻止写出文件";
+            break;
+        default:
+            qWarning() << "未知错误";
+            break;
+        }
+        return 2;
+    }
+
+#ifdef Q_OS_LINUX
     if (::pipe(signalPipe) != 0) {
         qCritical() << "创建信号管道失败";
         return 1;
