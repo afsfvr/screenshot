@@ -1,10 +1,12 @@
 ﻿#include "TopWidget.h"
 #include "mainwindow.h"
 
+#include <algorithm>
 #include <QTimer>
 #include <QtMath>
 #include <QHBoxLayout>
 #include <QPushButton>
+#include <QStringList>
 #include <QWindow>
 
 #ifdef Q_OS_LINUX
@@ -91,6 +93,7 @@ TopWidget::~TopWidget() {
 
 #ifdef OCR
         m_score_label = nullptr;
+        m_copy_all_button = nullptr;
 #endif // OCR
 
     }
@@ -588,6 +591,7 @@ void TopWidget::mouseMoveEvent(QMouseEvent *event) {
                         m_widget->setFixedWidth(qMax(125, rect.width()));
 #ifdef OCR
                         m_score_label->hide();
+                        m_copy_all_button->hide();
 #endif // OCR
                         m_widget->show();
                         if (m_max_offset > 0) {
@@ -616,6 +620,7 @@ void TopWidget::mouseMoveEvent(QMouseEvent *event) {
                             m_text->setText(iter->text);
                             m_score_label->setText(iter->score >= 0 ? QString("%1%").arg(iter->score, 0, 'f', 0) : "");
                             m_score_label->show();
+                            m_copy_all_button->show();
                             m_widget->setFixedWidth(qMax(125, rect.width()));
                             m_widget->show();
                             if (m_max_offset > 0) {
@@ -896,6 +901,107 @@ void TopWidget::copyText() {
     }
 }
 
+#ifdef OCR
+void TopWidget::copyAllText() {
+    struct Item {
+        QRectF rect;
+        QString text;
+    };
+    struct Line {
+        QVector<Item> items;
+        qreal top = 0;
+        qreal bottom = 0;
+    };
+
+    QVector<Item> items;
+    items.reserve(m_ocr.size());
+    for (auto iter = m_ocr.cbegin(); iter != m_ocr.cend(); ++iter) {
+        if (iter->text.trimmed().isEmpty()) {
+            continue;
+        }
+        const QRectF rect = iter->path.boundingRect();
+        if (! rect.isValid() || rect.isEmpty()) {
+            continue;
+        }
+        items.push_back({rect, iter->text});
+    }
+    if (items.isEmpty()) {
+        addTip("无结果");
+        return;
+    }
+
+    std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) {
+        const qreal ay = a.rect.center().y();
+        const qreal by = b.rect.center().y();
+        if (! qFuzzyCompare(ay + 1, by + 1)) {
+            return ay < by;
+        }
+        return a.rect.left() < b.rect.left();
+    });
+
+    QVector<Line> lines;
+    constexpr qreal overlapThreshold = 0.5;
+    for (const auto &item : items) {
+        const qreal top = item.rect.top();
+        const qreal bottom = item.rect.bottom();
+        const qreal height = item.rect.height();
+
+        int bestLine = -1;
+        qreal bestOverlap = 0;
+        for (int i = 0; i < lines.size(); ++i) {
+            const auto &line = lines[i];
+            const qreal overlap = qMax(0.0, qMin(bottom, line.bottom) - qMax(top, line.top));
+            const qreal minHeight = qMin(height, line.bottom - line.top);
+            if (minHeight <= 0) {
+                continue;
+            }
+            const qreal ratio = overlap / minHeight;
+            if (ratio >= overlapThreshold && ratio > bestOverlap) {
+                bestOverlap = ratio;
+                bestLine = i;
+            }
+        }
+
+        if (bestLine >= 0) {
+            auto &line = lines[bestLine];
+            line.items.push_back(item);
+            line.top = qMin(line.top, top);
+            line.bottom = qMax(line.bottom, bottom);
+        } else {
+            Line line;
+            line.items.push_back(item);
+            line.top = top;
+            line.bottom = bottom;
+            lines.push_back(std::move(line));
+        }
+    }
+
+    std::sort(lines.begin(), lines.end(), [](const Line &a, const Line &b) {
+        return a.top < b.top;
+    });
+
+    QStringList texts;
+    for (auto &line : lines) {
+        std::sort(line.items.begin(), line.items.end(), [](const Item &a, const Item &b) {
+            return a.rect.left() < b.rect.left();
+        });
+        QStringList lineTexts;
+        for (const auto &item : line.items) {
+            lineTexts.append(item.text);
+        }
+        texts.append(lineTexts.join(" "));
+    }
+
+    QClipboard *clipboard = QApplication::clipboard();
+    if (clipboard) {
+        clipboard->setText(texts.join("\n"));
+        addTip("复制成功");
+    } else {
+        addTip("复制失败");
+    }
+}
+#endif // OCR
+
 void TopWidget::editText() {
     if (m_text) {
         if (m_text->isReadOnly()) {
@@ -1037,6 +1143,13 @@ void TopWidget::init() {
 #ifdef OCR
     m_score_label = new QLabel(m_widget);
     btns->addWidget(m_score_label);
+
+    m_copy_all_button = new QPushButton(m_widget);
+    m_copy_all_button->setFixedSize(24, 24);
+    m_copy_all_button->setIcon(QIcon(":/images/save.png"));
+    m_copy_all_button->setToolTip("全部复制");
+    connect(m_copy_all_button, &QPushButton::clicked, this, &TopWidget::copyAllText);
+    btns->addWidget(m_copy_all_button);
 #endif // OCR
 
     btns->addWidget(copyButton);

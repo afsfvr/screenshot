@@ -73,6 +73,9 @@ private slots:
     void copyText();
     void editText();
 #endif // defined (OCR) || defined (QRCODE)
+#ifdef OCR
+    void copyAllText();
+#endif // OCR
 
 private:
     void init();
@@ -95,6 +98,7 @@ private:
     int m_radius, m_radius1, m_angle;
     QVector<Ocr::OcrResult> m_ocr;
     QLabel *m_score_label = nullptr;
+    QPushButton *m_copy_all_button = nullptr;
 #endif // OCR
 
 #ifdef QRCODE
