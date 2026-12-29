@@ -80,6 +80,7 @@ private slots:
 private:
     void init();
     bool contains(const QPoint &point);
+    bool ensureScaledImage();
     void scaleWidget(int delta);
     void scaleWidget(float ratio);
     void scrollWidget(int delta);
@@ -123,6 +124,8 @@ private:
     const QSize m_origin;
     bool m_scale_ctrl = true;
     float m_scale_ratio = 1;
+    QImage m_scaled_image;
+    qreal m_scaled_scale = 0;
 
     QMenu *m_right_menu = nullptr;
     QAction *m_disable_edit = nullptr;

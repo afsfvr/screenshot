@@ -343,17 +343,35 @@ void TopWidget::closeEvent(QCloseEvent *event) {
 void TopWidget::paintEvent(QPaintEvent *event) {
     Q_UNUSED(event);
     QPainter painter(this);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
     painter.scale(width()  / static_cast<float>(m_origin.width()), height() / static_cast<float>(m_origin.height()));
+    const bool useScaledImage = ensureScaledImage();
     if (m_path.elementCount() < 2) {
         QRect target = QRect(0, 0, m_image.width() / m_ratio, m_image.height() / m_ratio);
-        QRect source = QRect(0, m_offsetY, m_image.width(), m_image.height());
-        painter.drawImage(target, m_image, source);
+        if (useScaledImage) {
+            const qreal yScale = static_cast<qreal>(m_scaled_image.height()) / m_image.height();
+            const QRectF source(0, qRound(m_offsetY * yScale), m_scaled_image.width(), m_scaled_image.height());
+            painter.drawImage(target, m_scaled_image, source);
+        } else {
+            QRect source = QRect(0, m_offsetY, m_image.width(), m_image.height());
+            painter.drawImage(target, m_image, source);
+        }
     } else {
-        QBrush brush{m_image};
-        if (m_ratio != 1) {
+        QBrush brush;
+        if (useScaledImage) {
+            brush = QBrush{m_scaled_image};
+            const qreal cacheWidthScale = static_cast<qreal>(m_scaled_image.width()) / m_image.width();
+            const qreal cacheRatio = cacheWidthScale * m_ratio;
             QTransform transform;
-            transform.scale(1.0 / m_ratio, 1.0 / m_ratio);
+            transform.scale(1.0 / cacheRatio, 1.0 / cacheRatio);
             brush.setTransform(transform);
+        } else {
+            brush = QBrush{m_image};
+            if (m_ratio != 1) {
+                QTransform transform;
+                transform.scale(1.0 / m_ratio, 1.0 / m_ratio);
+                brush.setTransform(transform);
+            }
         }
         painter.fillPath(m_path, brush);
         painter.setClipPath(m_path);
@@ -1174,6 +1192,45 @@ bool TopWidget::contains(const QPoint &point) {
     } else {
         return m_path.contains(point);
     }
+}
+
+bool TopWidget::ensureScaledImage() {
+    const qreal dpr = devicePixelRatioF();
+    const qreal scale = m_scale_ratio * dpr / m_ratio;
+    if (scale >= 1.0 || qFuzzyCompare(scale, 1.0)) {
+        m_scaled_image = QImage();
+        m_scaled_scale = 0;
+        return false;
+    }
+    if (!m_scaled_image.isNull() && qFuzzyCompare(m_scaled_scale, scale)) {
+        return true;
+    }
+    m_scaled_image = QImage();
+    m_scaled_scale = 0;
+
+    const int targetWidth = static_cast<int>(m_image.width() / m_ratio);
+    const int targetHeight = static_cast<int>(m_image.height() / m_ratio);
+    const qreal deviceWidth = targetWidth * (width() / static_cast<qreal>(m_origin.width())) * dpr;
+    const qreal deviceHeight = targetHeight * (height() / static_cast<qreal>(m_origin.height())) * dpr;
+    if (deviceWidth < 1.0 || deviceHeight < 1.0) {
+        return false;
+    }
+    constexpr qreal maxCacheSide = 16384.0;
+    constexpr qreal maxCachePixels = 64.0 * 1024 * 1024;
+    if (deviceWidth > maxCacheSide || deviceHeight > maxCacheSide
+        || deviceWidth * deviceHeight > maxCachePixels) {
+        return false;
+    }
+
+    QImage scaled = m_image.scaled(QSize(qRound(deviceWidth), qRound(deviceHeight)),
+                                   Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    if (scaled.isNull()) {
+        return false;
+    }
+    scaled.setDevicePixelRatio(m_image.devicePixelRatio());
+    m_scaled_image = std::move(scaled);
+    m_scaled_scale = scale;
+    return true;
 }
 
 void TopWidget::scaleWidget(int delta) {
